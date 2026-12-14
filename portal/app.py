@@ -24,7 +24,6 @@ import secrets
 import sys
 import threading
 import time
-import tomllib
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -58,6 +57,23 @@ GAME_TITLES = {
 # Settings
 # --------------------------------------------------------------------------- #
 
+def _read_toml(root: Path, path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    text = path.read_text(encoding="utf-8")
+    try:
+        import tomllib  # Python 3.11+
+
+        return tomllib.loads(text)
+    except ImportError:  # Python 3.10: the server's own TOML subset parser
+        server_root = str(root / "server")
+        if server_root not in sys.path:
+            sys.path.append(server_root)
+        from common.config import _parse_toml_compat
+
+        return _parse_toml_compat(text, path=path)
+
+
 @dataclass
 class Settings:
     app_root: Path
@@ -80,7 +96,7 @@ class Settings:
     def load(cls) -> "Settings":
         root = Path(os.environ.get("NFS_APP_ROOT") or Path(__file__).resolve().parent.parent)
         config_file = root / "config" / "server.toml"
-        raw = tomllib.loads(config_file.read_text(encoding="utf-8")) if config_file.is_file() else {}
+        raw = _read_toml(root, config_file)
         server = raw.get("server", {})
 
         def resolve(value: str, default: str) -> Path:
@@ -90,6 +106,8 @@ class Settings:
         listen = os.environ.get("NFS_PORTAL_LISTEN", "0.0.0.0:20980").strip()
         host, _, port = listen.rpartition(":")
         games = server.get("DEFAULT_GAMES", ["u2", "mw", "carbon"])
+        if isinstance(games, str):
+            games = [item.strip() for item in games.split(",")]
         env_games = os.environ.get("NFS_GAMES", "").strip()
         if env_games:
             games = ["u2", "mw", "carbon"] if env_games == "all" else [g.strip() for g in env_games.split(",")]
