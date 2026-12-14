@@ -1,11 +1,19 @@
 name: Release
 
-# Push a tag like v1.0.1 (matching docker/VERSION with a leading "v")
-# to build the ready-to-run bundle and publish it as a GitHub release.
+# Build the ready-to-run bundle and attach it to a GitHub release.
+# Either push a tag like v1.0.1 (matching docker/VERSION with a leading "v"),
+# or create a release with that tag on github.com (Releases -> Draft a new
+# release) - the bundle is then added to it automatically.
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -57,6 +65,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/*.zip \
-            --title "NFS Online Docker ${GITHUB_REF_NAME#v}" \
-            --notes-file <(awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, v)==1{p=1;next} /^## /{p=0} p' CHANGELOG.md)
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/*.zip --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/*.zip \
+              --title "NFS Online Docker ${GITHUB_REF_NAME#v}" \
+              --notes-file <(awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, v)==1{p=1;next} /^## /{p=0} p' CHANGELOG.md)
+          fi
