@@ -31,6 +31,11 @@ class PortalTest(unittest.TestCase):
         os.environ.pop("NFS_PORTAL_INVITE_CODE", None)
         self.settings = Settings.load()
         self.portal = Portal(self.settings)
+        # The real ASI loader is downloaded at build time (not in git).
+        loader = self.tmp / "portal" / "vendor" / "ual"
+        loader.mkdir(parents=True, exist_ok=True)
+        (loader / "dinput8.dll").write_bytes(b"MZ fake loader")
+        self.portal.packages.loader_dir = loader
 
     def tearDown(self) -> None:
         os.environ.pop("NFS_APP_ROOT", None)
