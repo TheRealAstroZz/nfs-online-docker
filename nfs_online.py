@@ -16,13 +16,16 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import signal
 import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import zipfile
 from typing import IO, Iterable, Iterator, Sequence
 
 try:  # GNU readline is available on Linux/Termux and improves prompt redraw.
@@ -1010,15 +1013,24 @@ def update_client_hosts(host: str) -> int:
     return updated
 
 
-def configure_host(host: str) -> int:
-    value = host.strip()
-    if not value or any(char.isspace() for char in value) or ":" in value:
-        fail("invalid hostname; do not include a port")
-    update_config_value(CONFIG_FILE, CONFIG_SECTIONS["global"], "PUBLIC_HOST", value)
-    client_count = update_client_hosts(value)
+def configure_host(host: str | None, games: str | None = None) -> int:
+    if host is None and games is None:
+        fail("nothing to configure; use --public-host and/or --games")
+    if games is not None:
+        selected = normalize_games(games)
+        if not selected:
+            fail("select at least one game")
+        update_config_value(CONFIG_FILE, CONFIG_SECTIONS["global"], "DEFAULT_GAMES", ",".join(selected))
+        print(f"Default games set in {CONFIG_FILE.relative_to(ROOT)}: {', '.join(selected)}")
+    if host is not None:
+        value = host.strip()
+        if not value or any(char.isspace() for char in value) or ":" in value:
+            fail("invalid hostname; do not include a port")
+        update_config_value(CONFIG_FILE, CONFIG_SECTIONS["global"], "PUBLIC_HOST", value)
+        client_count = update_client_hosts(value)
+        print(f"Public host set in {CONFIG_FILE.relative_to(ROOT)}: {value}")
+        print(f"Client configurations updated: {client_count}")
     prepare_runtime_context(VALID_GAMES)
-    print(f"Public host set in {CONFIG_FILE.relative_to(ROOT)}: {value}")
-    print(f"Client configurations updated: {client_count}")
     return 0
 
 
@@ -1655,6 +1667,11 @@ def start_all(*, daemon: bool, games: tuple[str, ...]) -> int:
         fail(f"the servers are already running ({names}); use 'python nfs_online.py stop'")
     PID_PATH.unlink(missing_ok=True)
     printer = ConsolePrinter()
+    try:
+        apply_pending_restore(printer)
+    except Exception as exc:  # never start on half-restored data
+        printer.write(f"Error: staged restore failed: {exc}", error=True)
+        return 2
     manager = RuntimeManager(printer, daemon=daemon)
     completed_start = False
     try:
@@ -1705,7 +1722,195 @@ def show_status() -> int:
     return 0 if len(services) == expected else 1
 
 
+def code_version() -> str:
+    marker = ROOT / "docker" / "VERSION"
+    if marker.is_file():
+        return marker.read_text(encoding="utf-8").strip() or PACKAGE_VERSION
+    return PACKAGE_VERSION
+
+
+def _maintenance():
+    from common import maintenance
+
+    return maintenance
+
+
+def _human_size(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{size} B"
+
+
+def create_data_backup(label: str = "manual", *, keep_auto: int | None = None):
+    maintenance = _maintenance()
+    return maintenance.create_backup(
+        ROOT,
+        DATA_ROOT,
+        label=label,
+        config_file=CONFIG_FILE,
+        extra_databases=(configured_account_db(),),
+        version=code_version(),
+        keep_auto=keep_auto,
+    )
+
+
+def apply_pending_restore(printer: "ConsolePrinter | None" = None) -> None:
+    maintenance = _maintenance()
+    pending = maintenance.pending_restore(DATA_ROOT)
+    if pending is None:
+        return
+    say = printer.write if printer is not None else print
+    say(f"Applying staged restore {pending.name} ...")
+    marker = pending.parent / ".restore-with-config"
+    with_config = marker.is_file()
+    with tempfile.TemporaryDirectory() as scratch:
+        staged = Path(scratch) / "restore.zip"
+        shutil.move(str(pending), staged)
+        marker.unlink(missing_ok=True)
+        safety = maintenance.restore_backup(ROOT, DATA_ROOT, staged,
+                                            include_config=with_config, version=code_version())
+    if safety is not None:
+        say(f"Previous data saved as {safety.path.name}")
+    say("Restore complete.")
+
+
+def backup_command(arguments: list[str]) -> int:
+    maintenance = _maintenance()
+    action = arguments[0].casefold() if arguments else "list"
+    rest = arguments[1:]
+    try:
+        if action == "create":
+            info = create_data_backup(rest[0] if rest else "manual")
+            print(f"Backup created: {info.path.relative_to(ROOT)} ({info.files} files, {_human_size(info.size)})")
+            with zipfile.ZipFile(info.path) as archive:
+                manifest = json.loads(archive.read(maintenance.MANIFEST))
+            damaged = [item for item in manifest.get("integrity", []) if not item.get("ok")]
+            for item in damaged:
+                print(f"WARNING: {item['file']} failed the integrity check: {'; '.join(item['details'])}")
+            return 1 if damaged else 0
+        if action == "list":
+            backups = maintenance.list_backups(DATA_ROOT)
+            if not backups:
+                print("No backups in data/backups yet. Create one with: backup create")
+                return 0
+            for number, item in enumerate(backups, 1):
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.created))
+                print(f"{number:>3}  {when}  {item.label:<16} {_human_size(item.size):>9}  {item.path.name}")
+            if maintenance.pending_restore(DATA_ROOT):
+                print("A restore is staged and will be applied on the next start.")
+            return 0
+        if action == "verify":
+            if not rest:
+                raise LauncherError("backup verify <number|file>")
+            path = maintenance.resolve_backup(DATA_ROOT, rest[0])
+            manifest = maintenance.verify_backup(path)
+            print(f"{path.name}: OK ({len(manifest.get('files', []))} files, version {manifest.get('version') or '?'})")
+            return 0
+        if action == "prune":
+            keep = 14
+            if rest and rest[0] == "--keep" and len(rest) > 1:
+                keep = int(rest[1])
+            removed = maintenance.prune_auto_backups(DATA_ROOT, keep)
+            print(f"Removed {len(removed)} automatic backup(s); kept the newest {keep}.")
+            return 0
+        if action == "restore":
+            if not rest:
+                raise LauncherError("backup restore <number|file> [--with-config]")
+            path = maintenance.resolve_backup(DATA_ROOT, rest[0])
+            with_config = "--with-config" in rest
+            if running_services():
+                staged = maintenance.stage_restore(DATA_ROOT, path)
+                if with_config:
+                    (staged.parent / ".restore-with-config").touch()
+                print(f"The server is running. {path.name} is staged and will be restored on the next start.")
+                print("Restart now:  docker restart nfs-online   (or: nfs_online.py stop && nfs_online.py start)")
+                return 0
+            safety = maintenance.restore_backup(ROOT, DATA_ROOT, path, include_config=with_config,
+                                                version=code_version())
+            print(f"Restored {path.name}." + (f" Previous data saved as {safety.path.name}." if safety else ""))
+            return 0
+    except maintenance.MaintenanceError as exc:
+        raise LauncherError(str(exc)) from exc
+    raise LauncherError("backup create [label] | list | verify <n> | restore <n> [--with-config] | prune [--keep N]")
+
+
+def portal_admin_command(arguments: list[str]) -> int:
+    """Manage which game accounts may log in to the web portal's admin area."""
+
+    path = DATA_ROOT / "portal-admins.json"
+    try:
+        current = list(json.loads(path.read_text(encoding="utf-8")).get("admins", []))
+    except (OSError, ValueError, AttributeError):
+        current = []
+    action = arguments[0].casefold() if arguments else "list"
+    if action == "list":
+        print("Portal admins: " + (", ".join(current) if current else "(none)"))
+        return 0
+    if action not in {"add", "remove"} or len(arguments) != 2:
+        raise LauncherError("portal-admin list | add <account> | remove <account>")
+    name = arguments[1].strip()
+    if action == "add":
+        from common.accounts import SQLiteAccountDatabase
+
+        files = resolve_package_path(load_named_config("global")["ACCOUNT_FILES"])
+        account = SQLiteAccountDatabase(configured_account_db(), files).resolve_account(name)
+        if account is None:
+            raise LauncherError(f"no account named {name}; create it first (account create or the portal)")
+        current = [item for item in current if item.casefold() != account.account_name.casefold()]
+        current.append(account.account_name)
+    else:
+        current = [item for item in current if item.casefold() != name.casefold()]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"admins": sorted(current, key=str.casefold)}, indent=2), encoding="utf-8")
+    print("Portal admins: " + (", ".join(sorted(current, key=str.casefold)) or "(none)"))
+    return 0
+
+
+def db_command(arguments: list[str]) -> int:
+    maintenance = _maintenance()
+    action = arguments[0].casefold() if arguments else "check"
+    if action != "check":
+        raise LauncherError("db check")
+    results = maintenance.check_data(DATA_ROOT, extra=(configured_account_db(),))
+    failed = 0
+    for result in results:
+        try:
+            name = result.path.resolve().relative_to(ROOT).as_posix()
+        except ValueError:
+            name = str(result.path)
+        if result.ok:
+            print(f"OK      {name}")
+        else:
+            failed += 1
+            print(f"DAMAGED {name}")
+            for line in result.details:
+                print(f"          {line}")
+    print(f"{len(results)} file(s) checked, {failed} problem(s).")
+    if failed:
+        print("Restore a backup with: backup list / backup restore <number>")
+    return 1 if failed else 0
+
+
+def print_findings(findings: Sequence[object]) -> None:
+    color = should_use_colors(os.environ.get("NFS_COLOR_MODE", "auto"), sys.stdout)
+    for finding in findings:
+        tone = "red" if getattr(finding, "level", "") == "error" else "yellow"
+        print(colored(finding.render(), tone, color))
+
+
 def run_check() -> int:
+    from common.config_lint import ERROR, Finding, busy_ports, lint_configuration, listeners
+
+    raw_configuration = read_configuration_file()
+    findings = lint_configuration(raw_configuration)
+    errors = [item for item in findings if item.level == ERROR]
+    if errors:
+        print_findings(findings)
+        print(f"Configuration: {len(errors)} error(s) in {CONFIG_FILE.relative_to(ROOT)}")
+        return 2
     configuration = load_configuration()
     default_games = normalize_games(configuration["global"]["DEFAULT_GAMES"])
     context = prepare_runtime_context(default_games)
@@ -1726,7 +1931,16 @@ def run_check() -> int:
         )
     else:
         print("Client builds: present")
-    print("Structure and configuration: OK")
+    if not running_services():
+        for listener in busy_ports(listeners(raw_configuration, default_games)):
+            findings.append(Finding(
+                "warning", listener.key,
+                f"{listener.protocol.upper()} {listener.host}:{listener.port} is already used by "
+                "another program; the service will fail to start",
+            ))
+    print_findings(findings)
+    warnings = len(findings)
+    print("Structure and configuration: OK" + (f" ({warnings} warning(s))" if warnings else ""))
     return 0
 
 
@@ -1745,8 +1959,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("stop", help="stop all services")
     sub.add_parser("status", help="show service status")
     sub.add_parser("check", help="validate the package without starting services")
+    backup = sub.add_parser("backup", help="create, list, verify and restore data backups")
+    backup.add_argument("args", nargs="*")
+    portal_admin = sub.add_parser("portal-admin", help="manage web portal administrators")
+    portal_admin.add_argument("args", nargs="*")
+    database = sub.add_parser("db", help="check database and data file integrity")
+    database.add_argument("args", nargs="*")
     configure = sub.add_parser("configure", help="change the public hostname and client configurations")
-    configure.add_argument("--public-host", required=True)
+    configure.add_argument("--public-host", default=None)
+    configure.add_argument("--games", default=None, help="u2,mw,carbon")
     config = sub.add_parser("config", help="show or validate configuration")
     config.add_argument("args", nargs=argparse.REMAINDER)
     account = sub.add_parser("account", help="administer shared accounts")
@@ -1769,7 +1990,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     # Admin command groups are pass-through commands. argparse would
     # otherwise reject child options such as ``stats --game mw ...`` before the
     # dedicated admin parser can see them.
-    if raw_arguments and raw_arguments[0] in {"account", "stats", "dlc", "reports"}:
+    if raw_arguments and raw_arguments[0] in {"account", "stats", "dlc", "reports", "backup", "db", "portal-admin"}:
         args = argparse.Namespace(command=raw_arguments[0], args=raw_arguments[1:])
     else:
         args = parser.parse_args(raw_arguments)
@@ -1789,8 +2010,14 @@ def main(argv: Iterable[str] | None = None) -> int:
             return show_status()
         if command == "check":
             return run_check()
+        if command == "backup":
+            return backup_command(list(args.args))
+        if command == "db":
+            return db_command(list(args.args))
+        if command == "portal-admin":
+            return portal_admin_command(list(args.args))
         if command == "configure":
-            return configure_host(args.public_host)
+            return configure_host(args.public_host, args.games)
         if command == "config":
             action = args.args[0].casefold() if args.args else "paths"
             if action == "paths":

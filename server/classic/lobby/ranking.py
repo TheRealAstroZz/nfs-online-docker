@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import TYPE_CHECKING
 
 from classic.ea.directory import GameSession
 from classic.ea.ranking import MW_STAT_CATEGORY_COUNT, STAT_CATEGORY_COUNT
 from classic.lobby.constants import U2_POSTRACE_UDP_GRACE_SECONDS
 from classic.lobby.models import ClassicPreloginContext, ClassicPreloginReply
+
+if TYPE_CHECKING:  # annotation only; avoids an import cycle at runtime
+    from classic.protocols.frame import ClassicEAFrame
 
 # Preserve the existing logger category during this compatibility refactor.
 log = logging.getLogger("classic.protocols.prelogin")

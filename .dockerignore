@@ -1,0 +1,13 @@
+.git
+.github
+**/__pycache__
+**/*.py[cod]
+runtime/
+logs/
+data/accounts.sqlite3*
+data/server-state.json
+source/client-zig/.zig-cache
+source/client-zig/zig-out
+source/client-zig/.tools
+docker-compose*.yml
+.env

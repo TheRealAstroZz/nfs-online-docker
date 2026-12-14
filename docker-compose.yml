@@ -1,0 +1,67 @@
+# NFS Online Server - Docker Compose (tested layout for ZimaOS / CasaOS)
+#
+# 1. Build the image once on the host (ZimaOS UI cannot build from source):
+#      cd /DATA/AppData/nfs-online/src && docker build -t nfs-online-server:latest .
+# 2. Import this file in ZimaOS ("Custom install" -> Import) or run
+#      docker compose up -d
+# 3. Later updates: sh /DATA/AppData/nfs-online/update.sh <update.zip>
+#    (no rebuild needed; the code is mounted from src/).
+#
+# Host networking is recommended: the server advertises its own IP to the
+# game clients and relays UDP race traffic, which works best without Docker NAT.
+
+name: nfs-online
+
+services:
+  nfs-online:
+    image: nfs-online-server:latest
+    pull_policy: never
+    container_name: nfs-online
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: Europe/Vienna
+      NFS_DEFAULTS_ROOT: /opt/nfs-src
+      # Server address, games, admin account and registration are set up in
+      # the browser on first start: http://<server>:20980/setup (the setup
+      # code is printed in the container log). Values saved there win over
+      # the optional defaults below.
+      # NFS_PUBLIC_HOST: 192.168.178.5
+      # Optional: force the LAN address advertised to clients ("auto" = detect).
+      # NFS_LOCAL_IPV4: 192.168.178.5
+      # Optional: comma separated subset of u2,mw,carbon (default: config file).
+      # NFS_GAMES: u2,mw,carbon
+      # --- Player portal: http://<server>:20980 ---------------------------
+      NFS_PORTAL: "on"
+      NFS_PORTAL_LISTEN: 0.0.0.0:20980
+      NFS_PORTAL_TITLE: NFS Online
+      # Set a code to restrict registration (players must enter it):
+      # NFS_PORTAL_INVITE_CODE: lanparty2026
+      # NFS_PORTAL_REGISTRATION: "off"
+    volumes:
+      # Code (replaced by update.sh) and its pristine defaults for seeding.
+      - /DATA/AppData/nfs-online/src:/app
+      - /DATA/AppData/nfs-online/src:/opt/nfs-src:ro
+      # Persistent data - never touched by updates.
+      - /DATA/AppData/nfs-online/config:/app/config
+      - /DATA/AppData/nfs-online/data:/app/data
+      - /DATA/AppData/nfs-online/clients:/app/clients
+      - /DATA/AppData/nfs-online/logs:/app/logs
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+x-casaos:
+  architectures: [amd64, arm64]
+  main: nfs-online
+  author: moio9 (server) / Docker packaging
+  category: Games
+  title:
+    en_us: NFS Online Server
+  description:
+    en_us: Community online server for Need for Speed Underground 2, Most Wanted (2005) and Carbon.
+  tagline:
+    en_us: NFS U2 / MW / Carbon online server

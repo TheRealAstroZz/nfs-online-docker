@@ -1,0 +1,4 @@
+#!/bin/sh
+# Admin wrapper inside the container: docker exec -it nfs-online nfs <command>
+cd "${NFS_APP_ROOT:-/app}" || exit 1
+exec python nfs_online.py "$@"

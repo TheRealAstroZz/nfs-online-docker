@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security report
-    url: https://github.com/moio9
+    url: https://github.com/TheRealAstroZz
     about: Read SECURITY.md and request a private channel; do not publish exploit details or credentials.
+  - name: Protocol or game-server bugs in the original project
+    url: https://github.com/moio9/NFS-Online-Server/issues
+    about: Bugs that also happen without the Docker edition belong to the upstream project.

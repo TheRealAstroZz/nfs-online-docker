@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import io
+import json
+import sys
+import time
 from pathlib import Path
 from typing import Sequence
 
@@ -237,6 +242,76 @@ def _add_edit_arguments(parser: argparse.ArgumentParser, *, signed: bool) -> Non
     )
 
 
+EXPORT_FIELDS = ("wins", "losses", "disconnects", "rep", "opponents_rep", "opponents_rating")
+
+
+def _export(store, game: GameId, category_count: int, fmt: str, out: str | None) -> int:
+    labels = _category_labels(game)
+    players = []
+    for persona in store.personas(game):
+        categories = {}
+        for category in range(category_count):
+            row = store.summary(game, persona, category)
+            categories[labels.get(category, str(category))] = {
+                field: int(row[field]) for field in EXPORT_FIELDS
+            } | {"rank": int(row["rank"])}
+        players.append({"persona": persona, "categories": categories})
+    if fmt == "json":
+        text = json.dumps({"format": 1, "game": game.value, "exported": int(time.time()),
+                           "players": players}, indent=2, ensure_ascii=False) + "\n"
+    else:
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(["persona", "category", "rank", *EXPORT_FIELDS])
+        for player in players:
+            for label, values in player["categories"].items():
+                writer.writerow([player["persona"], label, values["rank"],
+                                 *(values[field] for field in EXPORT_FIELDS)])
+        text = buffer.getvalue()
+    if out:
+        Path(out).write_text(text, encoding="utf-8")
+        print(f"game={game.value} exported players={len(players)} file={out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def _import(store, game: GameId, category_count: int, file: str, *, dry_run: bool) -> int:
+    try:
+        payload = json.loads(Path(file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read {file}: {exc}") from exc
+    if not isinstance(payload, dict) or payload.get("format") != 1 or not isinstance(payload.get("players"), list):
+        raise ValueError(f"{file} is not a statistics export (format 1)")
+    if payload.get("game") != game.value:
+        raise ValueError(f"{file} contains {payload.get('game')} statistics; use --game accordingly")
+    by_label = {label: index for index, label in _category_labels(game).items()}
+    imported, skipped = 0, []
+    for player in payload["players"]:
+        persona = str(player.get("persona", "")).strip()
+        categories = player.get("categories", {})
+        if not persona or not isinstance(categories, dict):
+            continue
+        try:
+            store.summary(game, persona, 0)
+        except KeyError:
+            skipped.append(persona)
+            continue
+        for label, values in categories.items():
+            category = by_label.get(label, int(label) if str(label).isdigit() else -1)
+            if not 0 <= category < category_count or not isinstance(values, dict):
+                continue
+            updates = {field: int(values[field]) for field in EXPORT_FIELDS if field in values}
+            if updates and not dry_run:
+                store.update_fields(game, persona, category, updates, relative=False)
+        imported += 1
+    action = "would import" if dry_run else "imported"
+    print(f"game={game.value} {action} players={imported} skipped={len(skipped)}")
+    for persona in skipped:
+        print(f"  skipped {persona}: no account with this persona exists")
+    return 0
+
+
 def build_parser(*, default_config: str = str(DEFAULT_CONFIG)) -> argparse.ArgumentParser:
     parser = StatsArgumentParser(description="Manage persistent U2/MW player statistics")
     parser.add_argument("--config", default=default_config)
@@ -263,6 +338,17 @@ def build_parser(*, default_config: str = str(DEFAULT_CONFIG)) -> argparse.Argum
 
     delete = sub.add_parser("delete", help="delete one player's statistics")
     delete.add_argument("persona")
+
+    export = sub.add_parser("export", help="export all players' statistics (JSON or CSV)")
+    export.add_argument("--format", choices=("json", "csv"), default="json")
+    export.add_argument("--out", help="write to this file instead of stdout")
+
+    importer = sub.add_parser("import", help="import statistics from a JSON export")
+    importer.add_argument("file")
+    importer.add_argument("--dry-run", action="store_true", help="only report what would change")
+
+    reset_all = sub.add_parser("reset-all", help="reset every player's statistics for this game")
+    reset_all.add_argument("--yes", action="store_true", help="confirm; take a backup first")
 
     board = sub.add_parser("list", help="show the leaderboard for one category")
     board.add_argument("category", nargs="?", type=_category, default=0)
@@ -326,6 +412,22 @@ def main(
         if args.command == "delete":
             removed = store.delete(game, args.persona)
             print(f"game={game.value} persona={args.persona} deleted={int(removed)}")
+            return 0
+
+        if args.command == "export":
+            return _export(store, game, category_count, args.format, args.out)
+
+        if args.command == "import":
+            return _import(store, game, category_count, args.file, dry_run=args.dry_run)
+
+        if args.command == "reset-all":
+            if not args.yes:
+                parser.error("reset-all deletes progress of every player; repeat with --yes "
+                             "(create a backup first: nfs_online.py backup create)")
+            personas = store.personas(game)
+            for persona in personas:
+                store.reset(game, persona, None)
+            print(f"game={game.value} reset players={len(personas)}")
             return 0
 
         if args.command == "list":

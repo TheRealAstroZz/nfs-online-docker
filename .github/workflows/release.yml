@@ -1,0 +1,62 @@
+name: Release
+
+# Push a tag like v1.0.1 (matching docker/VERSION with a leading "v")
+# to build the ready-to-run bundle and publish it as a GitHub release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - name: Run tests
+        run: |
+          python -m unittest discover -s tests -q
+          (cd server/common && PYTHONPATH=.. python -m unittest discover -s tests -q)
+          (cd server/classic && PYTHONPATH=.. python -m unittest discover -s tests -q)
+          (cd server/carbon && PYTHONPATH=.. python -m unittest discover -s tests -q)
+
+      - name: Check version tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          expected="v$(head -n1 docker/VERSION)"
+          if [ "$expected" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match docker/VERSION ($expected)"; exit 1
+          fi
+
+      - name: Build bundle
+        run: ./tools/build_bundle.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-online-docker
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.zip \
+            --title "NFS Online Docker ${GITHUB_REF_NAME#v}" \
+            --notes-file <(awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, v)==1{p=1;next} /^## /{p=0} p' CHANGELOG.md)

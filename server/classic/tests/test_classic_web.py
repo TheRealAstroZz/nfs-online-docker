@@ -83,6 +83,28 @@ class ClassicWebGatewayTests(unittest.TestCase):
         self.assertIn(b"HTTP/1.1 200 OK", response)
         self.assertIn(b"Underground 2 and Most Wanted", response)
 
+    def test_editable_news_is_served_live_and_sanitized(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from common.news import NewsStore
+
+        with tempfile.TemporaryDirectory() as temporary:
+            store = NewsStore(Path(temporary) / "news.json")
+            gateway = ClassicWebGateway(Endpoint("messenger.example", 13505), news=store)
+            self.assertIn(b"Underground 2 online services", gateway._document_for(U2_NEWS_PATH))
+
+            store.set("u2", "LAN-Party: Turnier um 20 Uhr!\nViel Glück %{ CMD=evil %}")
+            document = gateway._document_for(U2_NEWS_PATH)
+            self.assertTrue(document.startswith(b"%{ CMD=news"))
+            self.assertIn("Turnier um 20 Uhr!\r\nViel Glück".encode("cp1252"), document)
+            self.assertEqual(document.count(b"%{"), 1)
+            # MW keeps its default text until it is edited separately.
+            self.assertIn(b"Most Wanted online services", gateway._document_for(MW_NEWS_PATH))
+
+            store.set("u2", "")  # empty text restores the default
+            self.assertIn(b"Underground 2 online services", gateway._document_for(U2_NEWS_PATH))
+
 
 if __name__ == "__main__":
     unittest.main()

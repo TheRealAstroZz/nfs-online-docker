@@ -1,159 +1,139 @@
-# NFS Online Server
+# NFS Online Docker
 
-Unofficial community server and Windows x86 client plugins for:
+**Self-hosted online server for Need for Speed Underground 2, Most Wanted (2005) and Carbon — packaged for Docker / ZimaOS, with a player web portal, admin area and browser setup.**
 
-- Need for Speed: Underground 2
-- Need for Speed: Most Wanted (2005)
-- Need for Speed: Carbon
+> This project is built on **[NFS Online Server](https://github.com/moio9/NFS-Online-Server) by [moio9](https://github.com/moio9)**.
+> All the hard work — the reverse-engineered EA protocols, lobby, race relay, rankings and the
+> Windows client plug-ins — is theirs. This repository adds Docker packaging, a web portal,
+> administration tools and a few maintenance features on top.
+> **Thank you, moio9!** If you like this, please star and support the original project
+> ([PayPal](https://paypal.me/moioyoyo)). See [CREDITS.md](CREDITS.md).
 
-The server is written in Python and uses one TOML configuration. The three ASI clients are built from Zig source.
+*Deutsche Kurzanleitung: [weiter unten](#deutsch).*
 
-## Requirements
+![Dashboard](docs/screenshots/dashboard.png)
 
-Server:
+## Features
 
-- Linux
-- Python 3.10 or newer with `sqlite3`
+**From the original project** — server emulation for U2, MW and Carbon (login, lobby, matchmaking,
+EA Messenger, race relay, rankings, Carbon DLC), Windows ASI client plug-ins, CLI administration.
 
-Client build:
+**Added here**
 
-- Linux x86-64 or Termux
-- Zig 0.16.0
-- Python 3 and `file`
+| | |
+|---|---|
+| 🐳 **Docker / ZimaOS** | One container, host networking, persistent volumes, health check, supervisor that restarts crashed services |
+| 🧭 **Setup in the browser** | First start opens a wizard: server address (with suggestions), games, portal name, registration mode, admin account |
+| 🌐 **Player portal** (port 20980) | Self-registration (open / invite code / closed), ready-to-use client downloads per game (32-bit ASI loader + plug-in + pre-configured INI), leaderboards, player pages, who is online, latest races |
+| 🛠️ **Admin area** | Edit the **in-game news** of U2/MW live · manage players (kick, ban, disable, reset password, admins) · server settings · diagnose sessions that bundle logs for bug reports |
+| 🔄 **Updates without rebuild** | `update.sh` checks the new version in a throw-away container, backs up, swaps the code, waits for healthy, **rolls back automatically** |
+| 💾 **Backups & integrity** | Automatic consistent backups (SQLite online backup, checksums), staged restore, `db check` |
+| ✅ **Config check** | `nfs check` reports every problem at once (port collisions, ports used by other programs, loopback address, exposed admin pages, ...) |
+| 📊 **Ranking tools** | `stats export / import / reset-all` (JSON/CSV) |
 
-No original game files are included.
+<p>
+<img src="docs/screenshots/setup.png" width="32%" alt="Setup wizard">
+<img src="docs/screenshots/admin-players.png" width="32%" alt="Player management">
+<img src="docs/screenshots/admin-news.png" width="32%" alt="In-game news editor">
+</p>
 
-## Quick start
+## Quick start (Docker)
 
-```bash
-git clone <repository-url>
-cd NFS-Online-Server
-python nfs_online.py check
-python nfs_online.py configure --public-host server.example.com
-python nfs_online.py create-account
-./start.sh
-```
+Requirements: a Linux host with Docker (tested layout: ZimaOS/CasaOS), the games on the players' PCs.
 
-Useful commands:
+1. **Download** `nfs-online-docker-<version>.zip` from the [latest release](../../releases/latest).
+   It already contains the built client plug-ins and the ASI loader.
+2. **Install** (paths are the ZimaOS defaults — adjust `docker-compose.yml` for other hosts):
 
-```bash
-python nfs_online.py status
-python nfs_online.py stop
-python nfs_online.py start --games u2,mw --daemon
-python nfs_online.py start --games carbon
-python nfs_online.py kick ACCOUNT_NAME
-python nfs_online.py dlc show ACCOUNT_NAME
-python nfs_online.py stats --help
-```
+   ```bash
+   mkdir -p /DATA/AppData/nfs-online && cd /DATA/AppData/nfs-online
+   unzip ~/nfs-online-docker-*.zip && mv nfs-online-docker src
+   cd src
+   docker build -t nfs-online-server:latest .
+   cp docker/update.sh ../update.sh
+   docker compose up -d
+   ```
 
-Run `python nfs_online.py --help` for the complete command list.
+3. **Set up** — open `http://<server-ip>:20980`, enter the setup code from
+   `docker logs nfs-online 2>&1 | grep Setup-Code` and fill in the form.
+4. **Play** — players register on the portal, download the package for their game and copy its
+   content **next to the game exe** (`speed2.exe`, `speed.exe`, `NFSC.exe`).
 
-## Connect to a public server
+**Updating:** download the new release zip, then `sh /DATA/AppData/nfs-online/update.sh nfs-online-docker-<version>.zip`.
 
-Players who want to join my server can use this address:
+Full documentation (ports, volumes, environment variables, admin commands, backups):
+**[docker/README.md](docker/README.md)**. Running without Docker: see the original
+[upstream README](docs/upstream-README.md).
 
-```text
-brake.go.ro
-```
+### Ports
 
-## Configuration
+| Game | TCP | UDP |
+|---|---|---|
+| all (Messenger) | 13505 | |
+| Underground 2 | 20921, 20922, 20923 | 20000–20005 |
+| Most Wanted | 30920, 30921, 20923 | 20000–20005 |
+| Carbon | 18210, 18215, 9000 | 19119 |
+| Web portal | 20980 | |
 
-Server settings are stored in:
+For Internet play forward these ports and use a DNS name as server address.
 
-```text
-config/server.toml
-```
+### Game requirements and troubleshooting
 
-Client settings remain game-specific:
+* **Carbon** needs the PC executable **v1.4**; **Most Wanted** should be patched to **1.3**.
+* Use the **32-bit** `dinput8.dll` from the portal package — the x64 build does not load.
+* After starting the game a `net_*.log` must appear next to the exe; if not, the plug-in is not loaded.
+* Games under `C:\Program Files (x86)` may write the log to `%LOCALAPPDATA%\VirtualStore\…`.
+* No original game files are included or distributed.
 
-```text
-clients/underground2/net_u2.ini
-clients/most-wanted/net_mw.ini
-clients/carbon/net_carbon.ini
-```
-
-Change `PUBLIC_HOST` before an Internet deployment. Keep the Messenger IPC and standalone DLC listener bound to loopback unless they are placed behind a secured reverse proxy.
-
-## Default ports
-
-| Service | Protocol | Port |
-|---|---|---:|
-| Shared Messenger | TCP | 13505 |
-| Messenger IPC | TCP, loopback | 13506 |
-| U2 bootstrap | TCP | 20921 |
-| U2 lobby | TCP | 20922 |
-| U2/MW web and PREL | TCP | 20923 |
-| Most Wanted lobby | TCP | 30920 |
-| Most Wanted bootstrap | TCP | 30921 |
-| U2/MW race relay | UDP | 20000 |
-| Carbon FESL | TCP | 18210 |
-| Carbon Theater | TCP | 18215 |
-| Carbon race transport | UDP | 19119 |
-| Carbon Massive Ads | TCP | 9000 |
-| Standalone DLC page | TCP, loopback | 8081 |
-
-Open only the ports required by the games you run.
-
-## Client plugins
-
-Build all three clients:
+## Building from source
 
 ```bash
-cd source/client-zig
-./build_linux.sh
+./tools/fetch_asi_loader.sh                 # 32-bit Ultimate ASI Loader for the portal
+(cd source/client-zig && ./build_linux.sh)  # client plug-ins, needs Zig 0.16.0
+./tools/build_bundle.sh                     # release zip in dist/
 ```
 
-Outputs are written to `source/client-zig/zig-out/bin/`:
+Tests: see [CONTRIBUTING.md](CONTRIBUTING.md). Releases are built by GitHub Actions when a tag
+`v<docker/VERSION>` (e.g. `v1.0.0`) is pushed.
 
-```text
-net_u2.asi
-net_mw.asi
-net_carbon.asi
-```
+## License and credits
 
-Copy each ASI beside its matching INI in the game's ASI/plugin directory. Do not load it together with an older plugin that patches the same game code.
+* Server and client code: **AGPL-3.0-or-later** — © moio9 and contributors ([LICENSE](LICENSE), [LICENSE-NOTICE.md](LICENSE-NOTICE.md)).
+  Modifications in this repository are under the same license; see [CREDITS.md](CREDITS.md) and [CHANGELOG.md](CHANGELOG.md).
+* `virus.zig`: LGPL-3.0-only (NicknineTheEagle/NFSCarbonDLCUnlocker).
+* Ultimate ASI Loader (downloaded at build time): MIT, © ThirteenAG.
+* Need for Speed is a trademark of Electronic Arts. This is an unofficial fan project, not affiliated with or endorsed by EA.
 
-## Roadmap
+---
 
-Planned bug fixes, protocol work, ranking support, configuration options,
-documentation, and general polish are tracked in [TODO.md](TODO.md).
+<a id="deutsch"></a>
+## Deutsch
 
-## Tests
+**Eigener Online-Server für NFS Underground 2, Most Wanted und Carbon** – als Docker-Container
+(z. B. auf ZimaOS) mit Spielerportal, Admin-Bereich und Einrichtung im Browser.
+Basiert auf [NFS Online Server von moio9](https://github.com/moio9/NFS-Online-Server) – vielen Dank dafür!
 
-```bash
-python -m unittest discover -s tests -q
+**Installation**
 
-cd server/common
-PYTHONPATH=.. python -m unittest discover -s tests -q
+1. Die ZIP aus dem [neuesten Release](../../releases/latest) herunterladen.
+2. Per SSH auf dem Server:
+   ```bash
+   mkdir -p /DATA/AppData/nfs-online && cd /DATA/AppData/nfs-online
+   unzip ~/nfs-online-docker-*.zip && mv nfs-online-docker src
+   cd src && docker build -t nfs-online-server:latest .
+   cp docker/update.sh ../update.sh && docker compose up -d
+   ```
+3. Im Browser `http://<server-ip>:20980` öffnen, den Setup-Code aus
+   `docker logs nfs-online 2>&1 | grep Setup-Code` eingeben und Server-Adresse, Spiele und
+   Admin-Account festlegen.
+4. Mitspieler legen im Portal einen Account an, laden das Paket für ihr Spiel herunter und kopieren
+   den Inhalt **neben die Spiel-exe**.
 
-cd ../classic
-PYTHONPATH=.. python -m unittest discover -s tests -q
+**Update:** neue Release-ZIP herunterladen und `sh /DATA/AppData/nfs-online/update.sh <zip>` ausführen –
+bei Problemen wird automatisch zurückgerollt (`--rollback` geht auch manuell).
 
-cd ../carbon
-PYTHONPATH=.. python -m unittest discover -s tests -q
-```
+**Admin-Bereich** (`/admin`, Login mit deinem Spiel-Account): In-Game-News für U2/MW bearbeiten,
+Spieler kicken/sperren/Passwort zurücksetzen, Server-Einstellungen, Diagnose-Sessions für Fehlerberichte.
 
-Before publishing, also run:
-
-```bash
-python tools/check_public_tree.py
-python nfs_online.py check
-```
-
-## License
-
-Original project code is licensed under `AGPL-3.0-or-later`. See [LICENSE](LICENSE) and [LICENSE-NOTICE.md](LICENSE-NOTICE.md).
-
-Need for Speed and related names are trademarks of Electronic Arts. This project is unofficial and is not affiliated with or endorsed by Electronic Arts.
-
-## Support
-
-**Please help to keep this project alive:**
-
-**Monero:** 46Mk8t9uLY7jnBXnyHMyVARvwk1Y7jcGEQwKLN8GtGGBioncjKLgkEa33jEN2ibgkQjoFZWVwXXwsM3vzAFz4RzV7psLow6
-
-**Bitcoin:** bc1qgxp74eza7jaf4fdw5cl3sanqvnh0cjmz0w9scz
-
-**Ethereum:** 0xa024a505Ec24c7eA163985eC89D56e614B9AdAae
-
-**Paypall:** https://paypal.me/moioyoyo
+**Häufige Probleme:** „Cannot connect to EA Nation“ → prüfen, ob neben der exe eine `net_*.log`
+entsteht (sonst fehlt die 32-Bit-`dinput8.dll`), Carbon muss Version 1.4 sein.

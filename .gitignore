@@ -101,3 +101,13 @@ clients/**/*.obj
 /server/carbon/tests/test_python_race_stream.py
 /server/carbon/tests/test_python_race_virtual.py
 /server/carbon/tests/test_python_virtual_stream.py
+
+# Docker edition: downloaded / generated at build or run time
+/portal/vendor/ual/dinput8.dll
+/dist/
+/data/portal-*.json
+/data/portal-secret.key
+/data/news.json
+/data/setup-code.txt
+/data/diagnose/
+/src.prev/

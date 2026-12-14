@@ -6,6 +6,7 @@ import socket
 from threading import Event
 
 from common.legal import TERMS_OF_SERVICE_TEXT
+from common.news import NewsStore, default_news_path, encode_for_game
 
 from classic.core.config import Endpoint
 
@@ -41,10 +42,21 @@ _NEWS_BODY = {
 }
 
 
+_NEWS_GAMES = {U2_NEWS_PATH: "u2", MW_NEWS_PATH: "mw", "/news": "u2"}
+
+
 class ClassicWebGateway:
-    def __init__(self, messenger_public: Endpoint, *, max_request_size: int = 16_384) -> None:
+    def __init__(
+        self,
+        messenger_public: Endpoint,
+        *,
+        max_request_size: int = 16_384,
+        news: NewsStore | None = None,
+    ) -> None:
         self.messenger_public = messenger_public
         self.max_request_size = int(max_request_size)
+        # Editable news (data/news.json); built-in texts when nothing is set.
+        self.news = news if news is not None else NewsStore(default_news_path())
 
     def set_messenger_public(self, endpoint: Endpoint) -> None:
         self.messenger_public = endpoint
@@ -65,11 +77,15 @@ class ClassicWebGateway:
         )
         return headers + payload
 
-    @staticmethod
-    def _document_for(target: str) -> bytes | None:
+    def _document_for(self, target: str) -> bytes | None:
         path = target.split("?", 1)[0].casefold()
         if path == "/tos":
             return _TOS_BODY
+        game = _NEWS_GAMES.get(path)
+        if game is not None:
+            entry = self.news.get(game)
+            if entry.custom:
+                return _NEWS_HEADER + encode_for_game(entry.text) + b"\r\n"
         return _NEWS_BODY.get(path)
 
     def handle_connection(

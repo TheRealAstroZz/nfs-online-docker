@@ -1,5 +1,8 @@
 # Roadmap / TODO
 
+> Fork status (goku): items marked `[x]` are done in this fork; partially
+> done items stay `[ ]` with a short note of what already exists.
+
 This project is usable, but it is still under active development. The items
 below are planned work rather than guarantees for a particular release.
 
@@ -43,12 +46,17 @@ below are planned work rather than guarantees for a particular release.
 - [ ] Support ties, disconnects, invalid results, and abandoned races correctly.
 - [ ] Finish persistent player statistics and progression data.
 - [ ] Add ranking administration, repair, import, export, and reset tools.
+      Done: `stats export` (JSON/CSV), `stats import`, `stats reset-all`,
+      `db check`. Open: automatic repair of inconsistent ranking rows.
 - [ ] Add tests for multiplayer ranking calculations and protocol responses.
 
 ## Configuration and options
 
 - [ ] Expose remaining safe runtime options through `config/server.toml`.
-- [ ] Validate every option and report invalid combinations clearly.
+- [x] Validate every option and report invalid combinations clearly.
+      (`check` lists every error/warning: port collisions incl. relay range,
+      loopback public host, exposed DLC page, open auth, NAT port mismatches,
+      ports already used by other programs.)
 - [ ] Add per-game feature flags and compatibility settings.
 - [ ] Improve CLI commands for accounts, moderation, statistics, and maintenance.
 - [ ] Support configuration migration between releases.
@@ -60,13 +68,19 @@ below are planned work rather than guarantees for a particular release.
 - [ ] Clarify service boundaries and shared protocol abstractions.
 - [ ] Split remaining large modules into focused components.
 - [ ] Add type checking, linting, and formatting to CI.
+      Done: ruff lint job (errors tree-wide, stricter rules for new code).
+      Open: type checking, formatting.
 - [ ] Improve database migrations, backups, and integrity checks.
+      Done: `backup create|list|verify|restore|prune` (SQLite online backup,
+      checksums, staged restore, safety copy), automatic backups in Docker,
+      `db check` (integrity + foreign keys + JSON). Open: migrations.
 - [ ] Keep client patches isolated, documented, and independently testable.
 
 ## Documentation
 
 - [ ] Write a complete installation and Internet deployment guide.
 - [ ] Document router, firewall, NAT, and port-forwarding requirements.
+      Partly: port table and forwarding notes in `docker/README.md`.
 - [ ] Add client installation and troubleshooting guides for each game.
 - [ ] Document the server architecture, protocols, and database layout.
 - [ ] Publish an administrator command and configuration reference.
@@ -75,8 +89,12 @@ below are planned work rather than guarantees for a particular release.
 ## Polish and release quality
 
 - [ ] Improve first-run setup and diagnostics.
+      Done: Docker image with volume seeding, port pre-flight check, player
+      web portal (registration, client downloads, stats). Open: native setup.
 - [ ] Standardize messages, help text, logs, and exit codes.
 - [ ] Add release packaging and upgrade checks for server and client plugins.
+      Done for Docker: `docker/update.sh` (pre-check, backup, health wait,
+      automatic rollback); plug-ins delivered by the portal.
 - [ ] Test clean installations on supported Linux and Termux environments.
 - [ ] Add performance and resource-usage benchmarks.
 - [ ] Triage community reports and keep this roadmap current.
